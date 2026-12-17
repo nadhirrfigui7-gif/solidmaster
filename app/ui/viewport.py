@@ -1,4 +1,4 @@
-﻿from PySide6.QtWidgets import QWidget, QVBoxLayout
+from PySide6.QtWidgets import QWidget, QVBoxLayout
 from PySide6.QtCore import Signal, Qt, QEvent
 import pyqtgraph.opengl as gl
 import numpy as np
@@ -616,16 +616,3 @@ class Viewport(QWidget):
             plane_key = plane_name if plane_name in self._plane_bound_meshes else "Front Plane"
             self._plane_bound_meshes[plane_key].append(mesh)
             self.view.update()
-
-    # ============ Extrude Support ============
-    def set_extruded_mesh(self, mesh):
-        """تحديث المجسم المعروض (من extrude_controller)."""
-        self.extruded_mesh = mesh
-        self._extrude_cache_id = id(mesh) if mesh else None
-        self.update()
-
-    def clear_extruded_mesh(self):
-        self.extruded_mesh = None
-        self._extrude_cache_id = None
-        self.update()
-

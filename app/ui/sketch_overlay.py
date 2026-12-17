@@ -435,7 +435,7 @@ class SketchOverlay(QWidget):
 
     def _font(self, size, bold):
         f = QFont("Segoe UI")
-        f.setPointSize(int(size))
+        f.setPointSize(max(1, int(size or 8)))
         f.setBold(bold)
         return f
 
@@ -552,10 +552,10 @@ class SketchOverlay(QWidget):
             self.scene.addLine(q[0], -q[1], p[0], -p[1], pen)
             lead = (p[0] + math.cos(ang) * self.px(14), p[1] + math.sin(ang) * self.px(14))
             self.scene.addLine(p[0], -p[1], lead[0], -lead[1], pen)
-            self._text(lead, f"{'Ã˜' if k == 'diameter' else 'R'}{val:.{dec}f}", col, 9)
+            self._text(lead, f"{'Ø' if k == 'diameter' else 'R'}{val:.{dec}f}", col, 9)
         elif k == "angle" and len(es) == 2:
             _, piv = m._angle_between(es[0], es[1])
-            self._text((piv[0] + self.px(14), piv[1] + self.px(14)), f"{val:.{dec}f}Â°", col, 9)
+            self._text((piv[0] + self.px(14), piv[1] + self.px(14)), f"{val:.{dec}f}°", col, 9)
 
     # preview ------------------------------------------------------------
     def clear_preview(self):
@@ -731,147 +731,3 @@ class SketchOverlay(QWidget):
     def leaveEvent(self, event):
         self._show_snap((0, 0), "", "#000000")
         super().leaveEvent(event)
-
-    # ============ TOOLPATH PREVIEW ============
-    def set_toolpath_preview(self, points, color="#ff3355"):
-        """يرسم مسار الأداة كخطوط فوق الرسم."""
-        if not hasattr(self, "_toolpath_items"):
-            self._toolpath_items = []
-        # احذف المعاينة القديمة
-        for it in self._toolpath_items:
-            try: self.scene.removeItem(it)
-            except: pass
-        self._toolpath_items.clear()
-        if not points or len(points) < 2:
-            return
-        pen = QPen(QColor(color), 2.0, Qt.DashLine)
-        for i in range(len(points) - 1):
-            x1, y1, _ = points[i]
-            x2, y2, _ = points[i + 1]
-            item = self.scene.addLine(x1, y1, x2, y2, pen)
-            self._toolpath_items.append(item)
-
-    def clear_toolpath_preview(self):
-        if hasattr(self, "_toolpath_items"):
-            for it in self._toolpath_items:
-                try: self.scene.removeItem(it)
-                except: pass
-            self._toolpath_items.clear()
-
-# === SOLIDMASTER_MEASURE_OVERLAY_PATCH ===
-from typing import Callable as _MCallable, Optional as _MOOpt
-from PySide6.QtCore import Signal as _MOSignal
-from PySide6.QtWidgets import (
-    QButtonGroup as _MOQButtonGroup,
-    QComboBox as _MOQComboBox,
-    QHBoxLayout as _MOQHBoxLayout,
-    QLabel as _MOQLabel,
-    QPushButton as _MOQPushButton,
-    QWidget as _MOQWidget,
-)
-from app.core.sketch.dimension_engine import LengthUnit, MeasureTabMode
-from app.ui.sketch_tools import MeasureToolController
-
-
-class MeasureTabBar(_MOQWidget):
-    """شريط تبويبات القياس والوحدات فوق طبقة الاسكتش."""
-
-    tab_selected = _MOSignal(str)
-    unit_changed = _MOSignal(str)
-
-    def __init__(self, controller: MeasureToolController, parent: _MOOpt[_MOQWidget] = None):
-        super().__init__(parent)
-        self.controller = controller
-        self.setObjectName("MeasureTabBar")
-        self.setStyleSheet(
-            """
-            QWidget#MeasureTabBar {
-                background-color: rgba(30, 34, 42, 235);
-                border: 1px solid #465062;
-                border-radius: 6px;
-            }
-            QPushButton {
-                color: #e6edf3;
-                background: #2b313c;
-                border: 1px solid #3d4654;
-                border-radius: 4px;
-                padding: 4px 8px;
-                font-size: 12px;
-            }
-            QPushButton:checked {
-                background: #1f6feb;
-                border-color: #58a6ff;
-                font-weight: bold;
-            }
-            QLabel {
-                color: #c9d1d9;
-                font-size: 12px;
-                padding: 0 6px;
-            }
-            QComboBox {
-                color: #e6edf3;
-                background: #2b313c;
-                border: 1px solid #3d4654;
-                border-radius: 4px;
-                padding: 2px 6px;
-            }
-            """
-        )
-
-        layout = _MOQHBoxLayout(self)
-        layout.setContentsMargins(6, 4, 6, 4)
-        layout.setSpacing(4)
-
-        self._group = _MOQButtonGroup(self)
-        self._group.setExclusive(True)
-        self._buttons: dict[MeasureTabMode, _MOQPushButton] = {}
-
-        for mode, text in MeasureToolController.TAB_LABELS:
-            btn = _MOQPushButton(text, self)
-            btn.setCheckable(True)
-            if mode == self.controller.engine.active_mode:
-                btn.setChecked(True)
-            self._group.addButton(btn)
-            self._buttons[mode] = btn
-            layout.addWidget(btn)
-            btn.clicked.connect(lambda _checked=False, m=mode: self._on_tab_clicked(m))
-
-        layout.addWidget(_MOQLabel("Unit:", self))
-        self.unit_combo = _MOQComboBox(self)
-        self.unit_combo.addItem("mm", LengthUnit.MM.value)
-        self.unit_combo.addItem("cm", LengthUnit.CM.value)
-        self.unit_combo.addItem("in", LengthUnit.IN.value)
-        layout.addWidget(self.unit_combo)
-
-        self.status_label = _MOQLabel(self.controller._prompt_for_mode(self.controller.engine.active_mode), self)
-        layout.addWidget(self.status_label, 1)
-
-        self.unit_combo.currentIndexChanged.connect(self._on_unit_changed)
-        self.controller.status_changed.connect(self.status_label.setText)
-
-    def _on_tab_clicked(self, mode: MeasureTabMode) -> None:
-        self.controller.activate_tab(mode)
-        self.tab_selected.emit(mode.value)
-
-    def _on_unit_changed(self, _index: int) -> None:
-        u = str(self.unit_combo.currentData() or LengthUnit.MM.value)
-        self.controller.set_unit(u)
-        self.unit_changed.emit(u)
-
-
-def attach_measure_overlay(
-    overlay_widget: _MOQWidget,
-    controller: MeasureToolController,
-    redraw_callback: _MCallable[[], None],
-) -> MeasureTabBar:
-    """يربط شريط التبويبات بطبقة الرسم ويعيد رسم المشهد فوراً عند تعديل القيمة."""
-    bar = MeasureTabBar(controller, parent=overlay_widget)
-    bar.move(12, 12)
-    bar.show()
-    bar.raise_()
-
-    controller.dimension_created.connect(lambda _rec: redraw_callback())
-    controller.dimension_updated.connect(lambda _rec: redraw_callback())
-    bar.tab_selected.connect(lambda _mode: redraw_callback())
-    bar.unit_changed.connect(lambda _unit: redraw_callback())
-    return bar

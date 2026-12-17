@@ -1,4 +1,4 @@
-from PySide6.QtWidgets import QGraphicsView, QGraphicsScene, QGraphicsItem
+﻿from PySide6.QtWidgets import QGraphicsView, QGraphicsScene, QGraphicsItem
 from PySide6.QtCore import Qt, QPointF, Signal
 from PySide6.QtGui import QPen, QColor, QPainter, QFont
 import math
@@ -42,95 +42,6 @@ class SketchOverlay(QGraphicsView):
         self.current_tool = None
         self.ref_origin = QPointF(0.0, 0.0)
         self._origin_set = False
-        self.pen = QPen(QColor("#2563eb"), 2.0)
-        self.manager = None
-        self._pending_modify_box = None
-        self.for_construction = False
-        self._dim_color = "#0f172a"
-        self._dim_line_style = "Solid"
-        self._dim_decimals = 2
-
-    # ---- manager wiring -------------------------------------------------
-    def bind_manager(self, manager):
-        self.manager = manager
-        try:
-            manager.subscribe(self._on_manager_changed)
-        except Exception:
-            pass
-
-    def _on_manager_changed(self, entities):
-        try:
-            self.rebuild_sketch(entities)
-        except Exception:
-            pass
-
-    def set_for_construction(self, enabled: bool):
-        self.for_construction = bool(enabled)
-
-    def set_dimension_style(self, color=None, line_style=None, decimals=None):
-        if color:
-            self._dim_color = color
-        if line_style:
-            self._dim_line_style = line_style
-        if decimals is not None:
-            self._dim_decimals = int(decimals)
-
-    def push_undo_snapshot(self, label="Snapshot"):
-        self._save_snapshot()
-
-    def show_modify_box(self, label, initial_value, target_sk, on_change_cb, screen_pos=None):
-        from .modify_box import ModifyBox
-        box = ModifyBox(label, initial_value, parent=self,
-                        props=["Horizontal", "Vertical", "Tangent", "Construction"])
-        box.valueChanged.connect(lambda v: on_change_cb(target_sk, v))
-        box.confirmed.connect(lambda: self._modify_box_confirmed(box, target_sk, on_change_cb))
-        box.cancelled.connect(lambda: self._modify_box_cancelled(box))
-        self._pending_modify_box = box
-        box.show()
-        try:
-            box.raise_()
-            box.activateWindow()
-        except Exception:
-            pass
-        return box
-
-    def _modify_box_confirmed(self, box, target_sk, on_change_cb):
-        try:
-            val = float(box.edit.text().replace(",", "."))
-        except ValueError:
-            val = float(box.edit.text())
-        on_change_cb(target_sk, val)
-        self.validate_sketch_logic()
-        self.viewport().update()
-        self._pending_modify_box = None
-
-    def _modify_box_cancelled(self, box):
-        self._pending_modify_box = None
-
-    def rebuild_sketch(self, entities=None):
-        self._clear_graphics_only()
-        self.items.clear()
-        ents = entities if entities is not None else (self.manager.entities if self.manager else [])
-        for ent in ents:
-            et = ent.get("type")
-            color = ent.get("color", "#2563eb")
-            width = float(ent.get("width", 2.0))
-            style = ent.get("style", "Solid")
-            data = {}
-            if et == "line":
-                data = {"p1": QPointF(float(ent["p1"].x), float(ent["p1"].y)),
-                        "p2": QPointF(float(ent["p2"].x), float(ent["p2"].y))}
-            elif et == "circle":
-                data = {"center": QPointF(float(ent["center"].x), float(ent["center"].y)),
-                        "radius": float(ent.get("radius", 10.0))}
-            sk = SketchItem(et, data, color=color, width=width, style=style)
-            sk.has_dim = ent.get("has_dim", False)
-            sk.status = ent.get("status", "ok")
-            self._rebuild_graphic(sk)
-            self.items.append(sk)
-        self.validate_sketch_logic()
-        self.viewport().update()
-
         self._scene.setSceneRect(-800, -600, 1600, 1200)
         self.centerOn(0, 0)
 
@@ -229,22 +140,6 @@ class SketchOverlay(QGraphicsView):
                 self.current_tool.on_deactivate()
             except Exception:
                 pass
-        # Accept either a tool instance or a tool name string.
-        if isinstance(tool, str):
-            from .tools import TOOLS
-            cls = TOOLS.get(tool)
-            if cls is None:
-                print(f"❌ Tool not found: {tool}")
-                self.current_tool = None
-                self.toolDeactivated.emit()
-                return
-            try:
-                tool = cls(self)
-            except Exception as e:
-                print(f"❌ Failed to instantiate tool {tool}: {e}")
-                self.current_tool = None
-                self.toolDeactivated.emit()
-                return
         self.current_tool = tool
         if tool is not None:
             tool_name = getattr(tool, "name", tool.__class__.__name__)

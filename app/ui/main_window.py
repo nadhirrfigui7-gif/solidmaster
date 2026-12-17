@@ -1,4 +1,7 @@
-from app.core.filaire.sketch_overlay import SketchOverlay
+﻿try:
+    from app.ui.sketch_overlay import SketchOverlay
+except Exception:
+    from app.core.filaire.sketch_overlay import SketchOverlay
 
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel,
@@ -17,8 +20,6 @@ import qtawesome as qta
 import math
 
 from app.ui.viewport import Viewport
-from app.ui.extrude_controller import ExtrudeController
-from app.ui.cam_controller import CamController
 from app.ui.status_bar import StatusBar
 from app.core.filaire.tools import TOOLS
 
@@ -1336,9 +1337,6 @@ class MainWindow(QMainWindow):
         # 4) Sketch manager + overlay
         from app.core.actions.sketch_actions import SketchManager
         self.sketch_manager = SketchManager()
-        # ========== Extrude Controller ==========
-        self.extrude_controller = ExtrudeController(self.viewport, self.sketch_manager)
-        self.cam_controller = CamController(self.viewport, self.sketch_manager)
         self.sketch_overlay = SketchOverlay()
         self.sketch_overlay.bind_manager(self.sketch_manager)
         self.sketch_overlay.hide()
@@ -1780,7 +1778,7 @@ class MainWindow(QMainWindow):
         fl.setSpacing(2)
 
         fl.addWidget(make_ribbon_group("🧊", "Boss / Base", [
-            make_compact_button("Extruded Boss/Base", self._do_extrude, "fa6s.cube", "#2563eb", label_text="Extrude"),
+            make_compact_button("Extruded Boss/Base", lambda: self._open_extrude_panel("Extrude Boss"), "fa6s.cube", "#2563eb", label_text="Extrude"),
             make_compact_button("Revolved Boss/Base", lambda: self._open_extrude_panel("Revolve Boss"), "fa6s.arrows-rotate", "#2563eb", label_text="Revolve"),
         ]))
 
@@ -2199,20 +2197,12 @@ class MainWindow(QMainWindow):
 
 
     def _extract_sketch_profile_xy(self):
-        """Return a clean ordered 2D contour (list of [x, y]) from the active sketch,
-        or None if there isn't enough geometry to extrude. The contour is left open;
-        the mesh builder closes it by wrapping the last point back to the first."""
         pts = []
         ents = []
         if hasattr(self, "sketch_manager") and getattr(self.sketch_manager, "entities", None):
             ents = list(self.sketch_manager.entities)
         elif hasattr(self, "sketches") and isinstance(self.sketches, list) and self.sketches:
             ents = list(self.sketches[-1].get("items") or [])
-
-        def _emit(pt):
-            x, y = float(pt.x), float(pt.y)
-            if not pts or abs(pts[-1][0] - x) > 1e-4 or abs(pts[-1][1] - y) > 1e-4:
-                pts.append([x, y])
 
         for ent in ents:
             if ent.get("is_construction"):
@@ -2221,8 +2211,8 @@ class MainWindow(QMainWindow):
             if et == "line":
                 p1, p2 = ent["p1"], ent["p2"]
                 if not pts:
-                    _emit(p1)
-                _emit(p2)
+                    pts.append([float(p1.x), float(p1.y)])
+                pts.append([float(p2.x), float(p2.y)])
             elif et == "circle":
                 c = ent["center"]
                 r = float(ent.get("radius", 10.0))
@@ -2241,7 +2231,10 @@ class MainWindow(QMainWindow):
                         [float(p2.x), float(p2.y)],
                         [float(p1.x), float(p2.y)],
                     ]
-
+        # ????? ?????? ??? ???? ?????? ?? ???? ?????
+        if len(pts) >= 3:
+            if abs(pts[0][0] - pts[-1][0]) < 1e-3 and abs(pts[0][1] - pts[-1][1]) < 1e-3:
+                pts.pop()
         return pts if len(pts) >= 3 else None
 
     def _on_construction_toggled(self, checked: bool):
@@ -2604,324 +2597,9 @@ class MainWindow(QMainWindow):
             self._points_de_vue.pop(index)
             self.status.refresh_tabs([p["name"] for p in self._points_de_vue])
 
-    # ============ EXTRUDE ACTION ============
-    def _do_extrude(self):
-        """يُستدعى من زر Extrude في تبويب Features."""
-        if not self.viewport.active_plane:
-            self.status.showMessage("⚠️ ابدأ Sketch أولاً وارسم profile مغلق.")
-            return
-        depth, ok = QInputDialog.getDouble(
-            self, "Boss-Extrude", "Depth (mm):", 20.0, 0.1, 5000.0, 2
-        )
-        if not ok:
-            return
-        mesh, err = self.extrude_controller.extrude(
-            depth=depth, plane_name=self.viewport.active_plane, mid_plane=False
-        )
-        if err:
-            self.status.showMessage(f"❌ Extrude failed: {err}")
-            return
-        self.viewport.set_extruded_mesh(mesh)
-        self.status.showMessage(
-            f"✅ Extruded {len(mesh.faces)} faces, depth={depth}mm on {self.viewport.active_plane}"
-        )
-        # سجل في FeatureManager
-        try:
-            self.doc.add_feature("Boss-Extrude", f"Extrude{len(self.doc.features)+1}", {"Depth": depth})
-        except Exception:
-            pass
-
-    # ============ CAM ACTIONS ============
-    def _do_contour(self):
-        depth, ok = QInputDialog.getDouble(self, "Contour", "Depth (mm):", 5.0, 0.1, 500.0, 2)
-        if not ok: return
-        op, err = self.cam_controller.contour(depth=depth, side="Outside", climb=True)
-        if err:
-            self.status.showMessage(f"❌ Contour: {err}")
-            return
-        self.sketch_overlay.set_toolpath_preview(self.cam_controller.last_toolpath)
-        self._show_gcode_dialog()
-
-    def _do_pocket(self):
-        depth, ok = QInputDialog.getDouble(self, "Pocket", "Depth (mm):", 5.0, 0.1, 500.0, 2)
-        if not ok: return
-        op, err = self.cam_controller.pocket(depth=depth, stepover=0.5)
-        if err:
-            self.status.showMessage(f"❌ Pocket: {err}")
-            return
-        self.sketch_overlay.set_toolpath_preview(self.cam_controller.last_toolpath)
-        self._show_gcode_dialog()
-
-    def _do_drill(self):
-        depth, ok = QInputDialog.getDouble(self, "Drill", "Depth (mm):", 10.0, 0.1, 500.0, 2)
-        if not ok: return
-        op, err = self.cam_controller.drill(depth=depth, peck=0.0)
-        if err:
-            self.status.showMessage(f"❌ Drill: {err}")
-            return
-        self.sketch_overlay.set_toolpath_preview(self.cam_controller.last_toolpath)
-        self._show_gcode_dialog()
-
-    def _show_gcode_dialog(self):
-        gcode = self.cam_controller.last_gcode
-        if not gcode:
-            self.status.showMessage("No G-Code generated.")
-            return
-        try:
-            from app.ui.gcode_dialog import GCodeDialog
-            GCodeDialog(self, gcode, "PART_01.nc").exec()
-        except Exception:
-            # fallback: معاينة نصية بسيطة
-            self.status.showMessage(f"✅ G-Code ready ({len(gcode.splitlines())} lines)")
-            print(gcode)
-
-# === SOLIDMASTER_MEASURE_MAINWINDOW_WIRING ===
-from typing import Any as _MWAny, Optional as _MWOpt
-from PySide6.QtCore import QEvent as _MWQEvent, QObject as _MWQObject, Qt as _MWQt
-from PySide6.QtWidgets import QWidget as _MWQWidget
-
-from app.core.sketch.dimension_engine import DimensionEngine, LengthUnit
-from app.ui.sketch_overlay import MeasureTabBar, attach_measure_overlay
-from app.ui.sketch_tools import MeasureToolController
 
 
-class _MeasureCanvasEventFilter(_MWQObject):
-    def __init__(
-        self,
-        controller: MeasureToolController,
-        target_widget: _MWQWidget,
-        redraw_fn,
-        parent: _MWOpt[_MWQObject] = None,
-    ):
-        super().__init__(parent)
-        self.controller = controller
-        self.target_widget = target_widget
-        self.redraw_fn = redraw_fn
-
-    def _to_scene_xy(self, event: _MWAny) -> tuple[float, float]:
-        try:
-            pos = event.position()
-            x, y = float(pos.x()), float(pos.y())
-        except Exception:
-            x, y = float(event.x()), float(event.y())
-
-        if hasattr(self.target_widget, "mapToScene"):
-            try:
-                sp = self.target_widget.mapToScene(int(x), int(y))
-                return float(sp.x()), float(sp.y())
-            except Exception:
-                pass
-        return x, y
-
-    def _nearest_dimension_id(self, pt: tuple[float, float], tol: float = 12.0) -> _MWOpt[str]:
-        best_id: _MWOpt[str] = None
-        best_dist = tol
-        for rec in self.controller.engine.dimensions:
-            pos = rec.label_pos or rec.ref_point or rec.anchor_point
-            if pos is None:
-                continue
-            d = ((pos[0] - pt[0]) ** 2 + (pos[1] - pt[1]) ** 2) ** 0.5
-            if d <= best_dist:
-                best_dist = d
-                best_id = rec.dim_id
-        return best_id
-
-    def eventFilter(self, watched: _MWQObject, event: _MWQEvent) -> bool:
-        etype = event.type()
-        if etype == _MWQEvent.Type.MouseButtonPress and event.button() == _MWQt.MouseButton.LeftButton:
-            pt = self._to_scene_xy(event)
-            hit_dim = self._nearest_dimension_id(pt)
-            if hit_dim is not None:
-                updated = self.controller.edit_dimension(hit_dim, parent_widget=self.target_widget)
-                if updated is not None:
-                    self.redraw_fn()
-                return True
-
-            created = self.controller.on_canvas_click(
-                pt=pt,
-                entity_id=None,
-                parent_widget=self.target_widget,
-                prompt_dialog=True,
-            )
-            if created is not None:
-                self.redraw_fn()
-            return False
-
-        if etype == _MWQEvent.Type.MouseButtonDblClick and event.button() == _MWQt.MouseButton.LeftButton:
-            pt = self._to_scene_xy(event)
-            hit_dim = self._nearest_dimension_id(pt, tol=18.0)
-            if hit_dim is not None:
-                updated = self.controller.edit_dimension(hit_dim, parent_widget=self.target_widget)
-                if updated is not None:
-                    self.redraw_fn()
-                return True
-
-        return super().eventFilter(watched, event)
 
 
-def _find_sketch_target_widget(main_win: _MWAny) -> _MWOpt[_MWQWidget]:
-    for attr in (
-        "sketch_overlay",
-        "overlay",
-        "sketch_view",
-        "graphics_view",
-        "canvas",
-        "viewport_3d",
-        "view_3d",
-    ):
-        cand = getattr(main_win, attr, None)
-        if isinstance(cand, _MWQWidget):
-            return cand
-    return main_win if isinstance(main_win, _MWQWidget) else None
 
 
-def _find_sketch_manager(main_win: _MWAny) -> _MWAny:
-    for attr in ("sketch_manager", "sketch", "active_sketch", "sketch_actions"):
-        cand = getattr(main_win, attr, None)
-        if cand is not None:
-            return cand
-    return None
-
-
-def _trigger_redraw(main_win: _MWAny) -> None:
-    for fn_name in (
-        "redraw_sketch",
-        "refresh_sketch",
-        "update_sketch_view",
-        "refresh_scene",
-        "redraw",
-        "update",
-    ):
-        fn = getattr(main_win, fn_name, None)
-        if callable(fn):
-            try:
-                fn()
-            except Exception:
-                pass
-    target = _find_sketch_target_widget(main_win)
-    if target is not None and hasattr(target, "viewport") and callable(target.viewport):
-        try:
-            target.viewport().update()
-        except Exception:
-            pass
-    if target is not None:
-        try:
-            target.update()
-        except Exception:
-            pass
-
-
-def attach_measure_system_to_main_window(main_win: _MWAny) -> _MWOpt[MeasureTabBar]:
-    if getattr(main_win, "_measure_system_attached", False):
-        return getattr(main_win, "_measure_tab_bar", None)
-
-    target_widget = _find_sketch_target_widget(main_win)
-    if target_widget is None:
-        return None
-
-    sketch_mgr = _find_sketch_manager(main_win)
-    engine = DimensionEngine(sketch_manager=sketch_mgr, base_unit=LengthUnit.MM)
-    controller = MeasureToolController(engine=engine, parent=main_win)
-
-    def _on_redraw() -> None:
-        _trigger_redraw(main_win)
-
-    bar = attach_measure_overlay(
-        overlay_widget=target_widget,
-        controller=controller,
-        redraw_callback=_on_redraw,
-    )
-
-    event_filter = _MeasureCanvasEventFilter(
-        controller=controller,
-        target_widget=target_widget,
-        redraw_fn=_on_redraw,
-        parent=main_win,
-    )
-    target_widget.installEventFilter(event_filter)
-    if hasattr(target_widget, "viewport") and callable(target_widget.viewport):
-        try:
-            target_widget.viewport().installEventFilter(event_filter)
-        except Exception:
-            pass
-
-    main_win._dimension_engine = engine
-    main_win._measure_controller = controller
-    main_win._measure_tab_bar = bar
-    main_win._measure_event_filter = event_filter
-    main_win._measure_system_attached = True
-    return bar
-
-# === SOLIDMASTER_KEEP_ONLY_SKETCH_PATCH ===
-from typing import Any as _SKAny
-from PySide6.QtWidgets import QAbstractButton as _SKQAbstractButton, QTabBar as _SKQTabBar, QToolBar as _SKQToolBar, QWidget as _SKQWidget
-
-
-def _is_sketch_related(widget: _SKAny) -> bool:
-    tokens = ("sketch", "esquisse", "اسكتش", "رسم")
-    parts: list[str] = []
-    for attr in ("objectName", "text", "toolTip", "accessibleName", "windowTitle"):
-        fn = getattr(widget, attr, None)
-        if callable(fn):
-            try:
-                val = fn()
-                if val:
-                    parts.append(str(val))
-            except Exception:
-                pass
-    hay = " ".join(parts).lower()
-    return any(tok in hay for tok in tokens)
-
-
-def keep_only_sketch_ui(root_widget: _SKQWidget) -> None:
-    """
-    يخفي/يزيل جميع الأزرار والأيقونات والتبويبات غير المرتبطة بـ Sketch
-    مع الإبقاء على عناصر Sketch ظاهرة وفعّالة.
-    """
-    if root_widget is None:
-        return
-
-    # 1) تصفية أشرطة الأدوات (QToolBar)
-    for tb in root_widget.findChildren(_SKQToolBar):
-        for act in tb.actions():
-            text = (act.text() or "").lower()
-            tip = (act.toolTip() or "").lower()
-            if act.isSeparator():
-                act.setVisible(False)
-                continue
-            is_sk = ("sketch" in text) or ("sketch" in tip) or ("esquisse" in text) or ("اسكتش" in text)
-            act.setVisible(is_sk)
-            btn = tb.widgetForAction(act)
-            if isinstance(btn, _SKQWidget):
-                btn.setVisible(is_sk)
-
-    # 2) تصفية أشرطة التبويبات (QTabBar)
-    for tab_bar in root_widget.findChildren(_SKQTabBar):
-        for idx in range(tab_bar.count()):
-            t = (tab_bar.tabText(idx) or "").lower()
-            tip = (tab_bar.tabToolTip(idx) or "").lower()
-            is_sk = ("sketch" in t) or ("sketch" in tip) or ("esquisse" in t) or ("اسكتش" in t)
-            if not is_sk:
-                tab_bar.setTabVisible(idx, False)
-            else:
-                tab_bar.setTabVisible(idx, True)
-                tab_bar.setCurrentIndex(idx)
-
-    # 3) تصفية الأزرار والأيقونات الفرعية خارج حاويات Sketch
-    for btn in root_widget.findChildren(_SKQAbstractButton):
-        parent = btn.parentWidget()
-        if isinstance(parent, _SKQToolBar):
-            continue
-        if _is_sketch_related(btn):
-            btn.setVisible(True)
-        else:
-            # إخفاء الأيقونات والأزرار الأخرى فقط إذا لم تكن داخل عنصر يحمل اسم Sketch صريح
-            anc = parent
-            inside_sketch = False
-            while anc is not None and anc is not root_widget:
-                if _is_sketch_related(anc):
-                    inside_sketch = True
-                    break
-                anc = anc.parentWidget()
-            if not inside_sketch:
-                btn.setVisible(False)
