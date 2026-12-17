@@ -1,0 +1,31 @@
+﻿SolidMaster CAD/CFAO
+====================
+Version: 2.0 - Clean Edition
+Date: 2026-12-07 23:27
+Backup: ..\SolidMaster-CAM_backup_20261207_232702
+
+Features:
+  ✅ Sketch 2D (Line, Circle, Rectangle, Trim)
+  ✅ Snap Points (Endpoints, Midpoints, Edges)
+  ✅ Extrude (Boss-Extrude → Mesh 3D)
+  ✅ CAM (Contour, Pocket, Drill)
+  ✅ G-Code Generation (Fanuc Post)
+  ✅ Toolpath Preview
+  ✅ FeatureManager + PropertyManager
+  ✅ View Cube + Orbit/Pan/Zoom
+
+Architecture:
+  app/core/actions     - SketchManager (logic)
+  app/core/geometry    - Math utilities
+  app/core/features    - Profiles + Meshing (extrude)
+  app/core/cam         - Toolpaths + Models
+  app/core/gcode       - Parser + Simulator
+  app/core/sketch      - Geometry helpers
+  app/core/assembly    - 3D assembly (future)
+  app/ui               - Qt interface
+
+Next Steps:
+  ⏳ Toolpath simulation (VERICUT-style)
+  ⏳ 3D mesh rendering in viewport
+  ⏳ Assembly + Mates
+  ⏳ Macro engine
